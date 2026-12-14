@@ -34,8 +34,9 @@ Installed layout created by the production installer:
   `%ECO_HARNESS%\bin\eco-harness.cmd` (Windows). The shim exports `ECO_HOME`,
   `ECO_TOOLCHAIN`, `ECO_HARNESS`, and `ECO_PROJECTS_DIR`, dispatches the CLI
   subcommands, and maps bare `eco-harness` or legacy serve flags (`--host`,
-  `--port`) to `serve`. When `ECO_HARNESS_WS` is unset it defaults to
-  `ws://127.0.0.1:8000/ws/chat` for the local production server.
+  `--port`) to `serve`. When both `ECO_HARNESS_WS` and `HARNESS_WS_URL` are
+  unset it defaults `ECO_HARNESS_WS` to `ws://127.0.0.1:8000/ws/chat` for the
+  local production server.
 
 Preferred, installed:
 
@@ -59,19 +60,19 @@ curl -fsSL https://github.com/peerf-eco/eco-harness-releases/releases/latest/dow
 # Windows PowerShell: irm https://github.com/peerf-eco/eco-harness-releases/releases/latest/download/install.ps1 | iex
 ```
 
-**Server URL.** Native and customer-Docker production servers listen on
-`http://localhost:8000` and `ws://127.0.0.1:8000/ws/chat`. The production shim
-and customer Docker image default `ECO_HARNESS_WS` to
-`ws://127.0.0.1:8000/ws/chat`. When invoking the venv or container entrypoint
-directly, pass `--url ws://127.0.0.1:8000/ws/chat` (or the custom host/port) or
-export `ECO_HARNESS_WS` (always set the production URL explicitly when
-bypassing the shim or customer image; the compiled-in fallback is not the
-production endpoint and will otherwise produce an exit-5 connection error).
+**Server URL.** The production default is `ws://127.0.0.1:8000/ws/chat`
+(matching `serve`'s default port and the customer Docker image). Override it
+with `--url`, `ECO_HARNESS_WS`, or the legacy alias `HARNESS_WS_URL`; an
+explicit value always wins. The native PATH shim defaults `ECO_HARNESS_WS` to
+`ws://127.0.0.1:8000/ws/chat` only when neither alias is set; the customer
+Docker image sets `HARNESS_WS_URL` as its in-container default. The CLI is
+always enabled; there is no `ECO_HARNESS_CLI_ENABLED` flag.
 
 **Older production shims.** Pre-CLI shims hard-coded `serve`, so
 `eco-harness pipeline ...` may print `serve` usage or ignore the subcommand.
-Use the venv command above (`"$PY" -m eco_harness pipeline ...`) or re-run the
-installer to refresh the shim.
+Use the venv command above (`"$PY" -m eco_harness pipeline ...`), re-run the
+installer, or upgrade (`eco-harness-update` after the new wheel is installed
+refreshes the shims).
 
 **Server startup.** The native installer does not register a background
 service; start the server manually (or via systemd/launchd/Task Scheduler).
@@ -105,13 +106,13 @@ fallback in §0 rather than writing a custom WebSocket client.
 subcommand. **`pipeline run` is the session-start command:** every invocation
 without `--session` generates a fresh `thread_id` / `session_id` and creates a
 new server-side session. Run multiple `pipeline run` processes concurrently for
-multiple sessions; give each session its own `--project-dir` or pass
-`--worktree` to isolate its Git working tree. Discover sessions with
-`eco-harness session list` / `session show`, and attach/continue an existing
-session with `--session ses-XXXXXXXX` (with a prompt it sends a new request on
-that thread; without a prompt it resumes the checkpoint). `--dry-run` shows the
-proposed new IDs without registering a session; the real summary returns the
-actual `session_id` and `thread_id`.
+multiple sessions; `--project-dir` is always required, so use a unique
+`--project-dir` per session or add `--worktree` to isolate its Git working
+tree. Discover sessions with `eco-harness session list` / `session show`, and
+attach/continue an existing session with `--session ses-XXXXXXXX` (with a
+prompt it sends a new request on that thread; without a prompt it resumes the
+checkpoint). `--dry-run` shows the proposed new IDs without registering a
+session; the real summary returns the actual `session_id` and `thread_id`.
 
 **Mode semantics.** `pipeline run --mode` accepts `auto`, `plan`, `code`,
 `test`, and `review`:
@@ -124,11 +125,12 @@ actual `session_id` and `thread_id`.
 - `test` — Tester only: read-only inspection and runtime testing.
 - `review` — Reviewer only: read-only ACOM style/correctness review.
 
-The single-role modes (`plan`, `code`, `test`, `review`) run exactly one role
-on a server session and never auto-trigger the cross-role pipeline. The
-`migrate` mode exists in the UI/config but is **not** accepted by
-`pipeline run --mode`; use the UI/websocket API for it. For a local, in-process
-one-shot with no server session/registry/checkpoint, use
+The one-shot modes (`plan`, `code`, `test`, `review`) are single-role modes on
+a server session with no automatic Architect → plan gate → Coder ↔ Tester
+pipeline. Resuming a checkpoint may still run reviewers configured in that
+checkpoint. The `migrate` mode exists in the UI/config but is **not** accepted
+by `pipeline run --mode`; use the UI/websocket API for it. For a local,
+in-process one-shot with no server session/registry/checkpoint/events, use
 `eco-harness run "..." --mode plan|code|test|review` (or the slash forms
 `eco-harness /plan "..."`, `/code`, `/test`, `/review`).
 
@@ -160,19 +162,27 @@ eco-harness pipeline run \
 ```
 
 Check `url`, `payload`, `project_dir`, `container_project_dir`,
-`paths.mappings`, `prompt_sha256`, `auto_approve`, `plan_decision` and
-`warnings`. It exits 0 without opening a socket or consuming a run; the
+`paths.mappings`, `prompt_sha256`, `auto_approve`, `plan_decision`,
+`server_plan_gate` / `server_plan_gate_source` /
+`server_plan_gate_status`, `effective_plan_approval`, `plan_gate` and
+`warnings`. It exits 0 without opening a WebSocket or consuming a run; the
 `thread_id`/`session_id` in the dry-run output is a proposed new-session ID and
-is not registered. `plan_decision` reflects only a client approval policy; a
-server-side auto-approve policy (for example `HARNESS_PLAN_GATE=auto_approve`)
-may still approve the plan at runtime and is reported in the final summary
-(`plan_approval`). Pass `--auto-approve plan` explicitly for unattended runs, or
-handle exit 2 at the gate.
+is not registered. The real summary returns the actual `session_id` and
+`thread_id`. The CLI probes `/health` then `/config` with a short HTTP timeout
+(honoring `ECO_HARNESS_HTTP_URL` / `HARNESS_HTTP_URL` or the WebSocket host)
+for the effective server plan gate; if the server is offline or does not
+report it, `server_plan_gate` and `effective_plan_approval` are explicitly
+`"unknown"` and the command still exits 0. A server
+`HARNESS_PLAN_GATE=auto_approve` policy overrides the client's expectation
+(`server_auto_approved`); otherwise the client's `--auto-approve plan` gives
+`client_auto_approved`, and no policy parks (`parked`). One-shot modes (`plan`,
+`code`, `test`, `review`) have no plan gate and report
+`effective_plan_approval: "not_applicable"`.
 
 ## 3. Run the full pipeline
 
-Human-in-the-loop (recommended default; without `--auto-approve plan` the
-command parks at the plan gate and exits **2**):
+Human-in-the-loop (recommended default; without a server auto-approve policy
+or `--auto-approve plan` the command parks at the plan gate and exits **2**):
 
 ```bash
 eco-harness pipeline run \
@@ -199,7 +209,8 @@ eco-harness pipeline run \
 ```
 
 `--prompt "inline task"` is the inline alternative to `--prompt-file`;
-`--prompt-file -` reads stdin. Without `--auto-approve plan`, the command parks
+`--prompt-file -` reads stdin. Unless the server policy auto-approves it
+(`HARNESS_PLAN_GATE=auto_approve`), a run without `--auto-approve plan` parks
 at the plan gate and exits **2**. That is not success: inspect the plan and call
 `approve` or `reject`.
 
@@ -273,17 +284,22 @@ Key rules:
   the coder and does not restart the architect.
 - If `status.gate` is `escalation_required`, use `resume` or an explicit
   `--on-escalation` policy; do not blindly approve.
+- `status` and the run summary carry `plan_gate_result`
+  (`server_auto_approved` | `client_auto_approved` | `client_rejected` |
+  `parked`), `plan_approval_source` (`server` | `client` | `none`) and the
+  historical `plan_approval` value; server policy takes precedence over
+  client `--auto-approve plan`.
 - Exit 2 from `run`, `approve`, `reject`, `resume`, `status` or
   `watch --no-follow` means the session is parked or paused; handle the gate or
   resume it. A streaming `watch` stops only on a terminal state or
   `awaiting_input`; on `paused` it keeps following until its timeout (exit 4).
-- For a completed or offline session, `status` can report empty `project_dir`,
-  `metrics_path`, or `artifact` when its state comes from an HTTP
-  pipeline-state/checkpoint record rather than the final summary. The run
-  summary is authoritative; if you know the project path, pass `--project-dir`
-  to `status` or `artifacts collect`. `pipeline run --session ses-XXXXXXXX
-  --prompt ...` attaches a new request to an existing session; omitting the
-  prompt resumes it.
+- `status`/`session show` merge the project path, metrics/artifact/report
+  paths and summary-derived fields from the registry, checkpoint, HTTP
+  pipeline-state and the session run summary when one source omits them; pass
+  `--summary-file` or `--project-dir` only as optional resolver hints.
+  `pipeline run --session ses-XXXXXXXX --prompt ...` attaches a new request to
+  an existing session; omitting the prompt sends `pipeline_resume` and resumes
+  its checkpoint.
 
 ## 6. Output contract
 
@@ -292,7 +308,8 @@ Final summary (`--json` / `pipeline_done.data`) includes:
 ```text
 schema_version, session_id, thread_id, status, exit_code, mode, language,
 project_dir, artifact, plan_path, metrics_path, tester_report_path,
-events_path, duration_seconds, calls, gate, error, metrics
+events_path, duration_seconds, calls, gate, error,
+plan_approval, plan_gate_result, plan_approval_source, metrics
 ```
 
 Structured metrics are read from the same `metrics.json` /
@@ -318,17 +335,25 @@ eco-harness session list --json --limit 20
 eco-harness session show ses-XXXXXXXX --json
 ```
 
-Shows id, project, status, phase, age and last event. Use `--project-dir` to
-filter, and `--no-http` when the server is down but local checkpoints are
-visible. A checkpoint-only project is still discoverable. For a completed
-session whose HTTP/checkpoint record has no project path, pass
-`--project-dir` when collecting artifacts or inspecting offline state.
+Shows id, project, status, phase, age and last event. `status`/`session show`
+merge the project path, metrics/artifact/report paths and summary-derived
+fields from the registry, checkpoint, HTTP pipeline-state and the session run
+summary when one source omits them. Use `--project-dir` as an optional
+resolver hint (or as a list filter), `--summary-file` as an optional final
+summary resolver hint for `status`/`session show`, and `--no-http` when the
+server is down but local checkpoints are visible. A checkpoint-only project is
+still discoverable. Each `pipeline run` without `--session` creates a new
+session; use `session list` / `session show` to discover sessions from
+concurrent runs and `--session` to attach/resume.
 
 ## 8. Project paths: native, Docker, worktrees
 
 - Native installed mode: pass the host project path (`--project-dir`). Projects
   normally live under `ECO_PROJECTS_DIR` (`$ECO_HOME/workspace`, default
   `~/ecoos/workspace`) or the folder chosen in the UI (`ECO_PROJECT_DIR`).
+- Concurrent sessions on one server: `--project-dir` is always required; use
+  a unique `--project-dir` per session or add `--worktree` to isolate each
+  session's Git working tree.
 - Customer Docker install: the compose file is
   `$ECO_HARNESS/docker-compose.yml` (normally
   `~/ecoos/toolchain/eco-harness/docker-compose.yml`) and the service is
@@ -343,8 +368,9 @@ session whose HTTP/checkpoint record has no project path, pass
   `/home/user/ecoos`; the app home inside the container is
   `/home/user/ecoos/toolchain/eco-harness`. Host folders outside the compose
   mounts need an extra bind mount and an explicit `--map-path` (or a path
-  already visible inside the container). The production image defaults
-  `ECO_HARNESS_WS` to `ws://127.0.0.1:8000/ws/chat`.
+  already visible inside the container). The production image sets
+  `HARNESS_WS_URL=ws://127.0.0.1:8000/ws/chat` as its in-container default;
+  `ECO_HARNESS_WS` / `HARNESS_WS_URL` or `--url` override it.
 - Explicit mapping: `--map-path HOST=CONTAINER` (repeatable, wins over
   auto-detection), or `--host-root` / `--container-root`; native runs can add
   `--no-auto-map` to avoid compose guesses.
@@ -378,11 +404,21 @@ Safe default: park at every gate and ask the human.
 session grant. Prefer scoped approvals; never use `--auto-approve all` in a
 shared/CI environment unless the environment is explicitly trusted.
 
+**Server vs client plan-gate precedence:** the server resolves its first-plan
+gate as `HARNESS_PLAN_GATE > mode.plan_gate > hitl` (revisions use
+`HARNESS_PLAN_REVISION_GATE > mode.plan_revision_gate > hitl`). A server
+`HARNESS_PLAN_GATE=auto_approve` emits `plan_review_required` with
+`auto_approved: true` and proceeds without waiting for the CLI, so the result
+is `server_auto_approved` even if `--auto-approve plan` was or was not passed.
+Only when the server gate is HITL does the client's `--auto-approve plan`
+matter (`client_auto_approved`); with neither, the run parks (`parked`, exit
+2). `GET /health` and `GET /config` expose the effective policy under
+`plan_gate`; `--dry-run --json` includes it (or `"unknown"` on probe failure).
+
 ## 10. Collect the run package
 
 ```bash
 eco-harness artifacts collect ses-XXXXXXXX \
-  --project-dir /path/to/MyProject \
   --out ./artifacts --include-project --json \
   --events-file /tmp/my-run.events.jsonl \
   --summary-file /tmp/my-run.summary.json
@@ -390,15 +426,18 @@ eco-harness artifacts collect ses-XXXXXXXX \
 
 Copies plan/spec, `metrics.json` + `metrics-run-*.json`, traces, event/summary
 records, tester/reviewer reports, build record and final artifact, plus a
-`manifest.json` with sha256/size/source. The collector reads the same metrics
-sources as the UI. Pass the same `--events-file`/`--summary-file` used for the
-run when they are outside the session run directory; the tester report is
-looked up next to them and can also be named explicitly with `--report-file`.
-`--traces-root` overrides the traces location; otherwise `HARNESS_TRACES_DIR`
-or the default root is used. If the session state has no recorded project path
-(for example after an offline/checkpoint-only lookup), pass
-`--project-dir /path/to/MyProject`; otherwise collection exits 6 with “has no
-project path”.
+`manifest.json` with sha256/size/source. The collector resolves the project
+path from the normalized session state (registry/checkpoint/HTTP) and from
+`--summary-file`, so a completed session normally needs no `--project-dir`.
+`--project-dir` remains an optional resolver hint when no source carries the
+project path. The collector reads the same metrics sources as the UI. Pass the
+same `--events-file`/`--summary-file` used for the run when they are outside
+the session run directory; the tester report is looked up next to them and can
+also be named explicitly with `--report-file`. `--traces-root` overrides the
+traces location; otherwise `HARNESS_TRACES_DIR` or the default root is used.
+If collection fails with no project path, the error lists the checked sources
+(registry, checkpoint, HTTP pipeline-state, summary) and points to
+`--project-dir`.
 
 ## 11. ACOM framework probe
 
@@ -432,12 +471,10 @@ always kept. Live probe requires the toolchain; dry-run does not.
 
 - **Exit 5, connection**: check `--url`/`ECO_HARNESS_WS`; is the server
   running? Production native/UI/API and customer Docker listen on
-  `http://localhost:8000` (`ws://127.0.0.1:8000/ws/chat`). The production shim
-  and Docker image default `ECO_HARNESS_WS` to `:8000`; when invoking the venv
-  or container entrypoint directly, pass `--url ws://127.0.0.1:8000/ws/chat`
-  or export `ECO_HARNESS_WS`; otherwise the CLI's compiled-in fallback is not
-  the production endpoint and will fail. Old serve-only shims also need the
-  venv fallback in §0. `ECO_HARNESS_HTTP_URL` or `--http-url` for status.
+  `http://localhost:8000` (`ws://127.0.0.1:8000/ws/chat`), which is also the
+  CLI default. Override with `--url`, `ECO_HARNESS_WS`, or `HARNESS_WS_URL`
+  for a custom host/port. Old serve-only shims also need the venv fallback in
+  §0. `ECO_HARNESS_HTTP_URL` or `--http-url` for status.
 - **Exit 5, path**: dry-run; verify host/container mapping and allowed roots.
   Native installed mode accepts host paths; Docker exec expects container paths
   (`/project`, `/home/user/ecoos/...`) unless `--map-path` is supplied.
@@ -448,11 +485,12 @@ always kept. Live probe requires the toolchain; dry-run does not.
   prompt. A streaming `watch` times out (exit 4) on a paused session.
 - **Exit 4**: read `error`; check `status`/checkpoint; `resume` after a socket
   drop, or `cancel` to stop.
-- **Exit 6**: verify `collect` output directory and source paths; if the error
-  says the session has no project path, pass `--project-dir`.
-- **Status lacks project/artifact paths**: completed session state read from
-  HTTP/checkpoint can omit `project_dir`/`metrics_path`/`artifact`; use the
-  final summary or pass `--project-dir` to `status`/`artifacts collect`.
+- **Exit 6**: verify `collect` output directory and source paths. If the error
+  says the session has no project path, pass `--project-dir` as a resolver
+  hint or supply the final `--summary-file` containing `project_dir`.
+- **Status lacks project/artifact paths**: pass the final `--summary-file` or
+  `--project-dir` as an optional resolver hint; status also reads the session
+  run directory (`cli-summary.json`, `metrics.json`, `last-build.json`).
 - **Session not found**: pass `--project-dir`, or `--no-http` if using local
   checkpoints; use a full `ses-<uuid>` if a short id is ambiguous.
 
@@ -462,10 +500,14 @@ always kept. Live probe requires the toolchain; dry-run does not.
 - One session is one `session_id`; approvals belong to that session.
 - `pipeline run` without `--session` is the new-session operation; there is no
   `new`/`create` subcommand. Never reuse a session id for a concurrent new run.
-- For parallel sessions, isolate with distinct `--project-dir` values or
-  `--worktree`; inspect all with `session list`.
-- Use `--mode plan|code|test|review` for the corresponding single role, and
-  `--mode auto` for the full architect → gate → coder ↔ tester pipeline.
+- For parallel sessions, `--project-dir` is always required; use distinct
+  `--project-dir` values per session or add `--worktree` to isolate working
+  trees; inspect all with `session list`.
+- Use `--mode plan|code|test|review` for single-role one-shot modes with no
+  automatic architect → plan gate → coder ↔ tester pipeline (resumed sessions
+  may run checkpoint reviewers), and `--mode auto` for the full pipeline;
+  `migrate` is UI/websocket-only. The local `eco-harness run` one-shot has no
+  server session/checkpoint/events.
 - Do not parse human output for state; use `--json`/`--jsonl`.
 - Do not claim a run succeeded on exit 2.
 - Do not silently broaden permissions or auto-approve `all`.

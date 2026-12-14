@@ -11,10 +11,10 @@ for version-specific changes.
 
 ## Install
 
-Two customer-grade flows, both one command, no source checkout, no wine.
-The installer always downloads **native** eco-package / eco-wizard builds for
-your OS (never wine), plus the prebuilt marketplace RAG index, verified
-against the release manifest's sha256 checksums. Missing API keys never
+Two customer-grade flows, both one command, no source checkout.
+The installer always downloads **native** eco-package / eco-wizard / ripgrep
+builds for your OS and architecture, plus the prebuilt marketplace RAG index,
+verified against the release manifest's sha256 checksums. Missing API keys never
 block install or launch — finish configuration in the in-app `/setup`
 wizard (or later in the app-home `.env`).
 
@@ -84,10 +84,27 @@ which provides the same `sqlite_vec` module. See `WORKING_DOCUMENTATION.md`
 
 ```bash
 eco-harness                 # serve the UI + API on http://localhost:8000
+eco-harness serve --port 8080 # custom port (legacy --port maps to serve)
+eco-harness doctor          # health report
+eco-harness pipeline --help # headless CLI (pipeline/session/artifacts/probe)
 eco-harness-update          # self-update (wheel + binaries + RAG index)
-# health report (the shim wraps serve; call the installed venv for doctor):
-"$HOME/ecoos/toolchain/eco-harness/venv/bin/python" -m eco_harness doctor
 ```
+
+The installed `eco-harness` shim dispatches all registered CLI subcommands
+(`run`, `serve`, `update`, `doctor`, `pipeline`, `session`, `artifacts`,
+`probe`). Bare `eco-harness` and the legacy serve flags (`--host`, `--port`)
+still map to `serve`. Fresh installs write both shims; updates from this
+release onward regenerate them from the newly installed wheel
+(`eco-harness-update`, UI **Install Update**, `install.sh --update`,
+`install.ps1 -Update`). If you are upgrading from an older pre-fix release
+whose shim still hard-codes `serve`, its old updater upgrades the wheel but
+cannot replace its own shim: run the new release's `install.sh --update` /
+`install.ps1 -Update`, or run `eco-harness-update` a second time so the newly
+installed updater refreshes the shims. The same
+CLI is also available directly through the
+venv: `"$HOME/ecoos/toolchain/eco-harness/venv/bin/python" -m eco_harness
+doctor` (Windows:
+`%USERPROFILE%\ecoos\toolchain\eco-harness\venv\Scripts\python.exe -m eco_harness doctor`).
 
 Open http://localhost:8000 — the setup wizard at `/setup` walks you through
 the OpenRouter key (or **Skip — add later in `.env`**; the app runs degraded
@@ -98,14 +115,14 @@ but starts regardless).
 Set `CHECK_UPDATES=true` in the app-home `.env` (or the process environment)
 to have the harness check the public release manifest at startup and on every
 new session, throttled by a six-hour cooldown. When a newer core, a changed
-harness-managed `eco-package` / `eco-wizard` binary (sha256/zip sha256), or a
-refreshed RAG index is published, the UI header shows **Install Update**.
+harness-managed `eco-package` / `eco-wizard` / `rg` binary (sha256/zip sha256),
+or a refreshed RAG index is published, the UI header shows **Install Update**.
 
 - The check reads the same `manifest.json` as the installer and
   `eco-harness update`, so its diff can never disagree with what an install
-  would change. User-owned tools (`ECO_PACKAGE` / `ECO_WIZARD`, custom paths,
-  `PATH` finds) are reported but never overwritten, so they never trigger the
-  notification.
+  would change. User-owned tools (`ECO_PACKAGE` / `ECO_WIZARD` / `ECO_RG`,
+  custom paths, `PATH` finds) are reported but never overwritten, so they never
+  trigger the notification.
 - The **Harness updates** card at the top of **Settings** always shows the
   current version and has a manual **Check for Updates** button; manual checks
   work even when `CHECK_UPDATES` is unset (an explicit click is consent).
@@ -129,12 +146,13 @@ Installed layout (Eco platform standard, see `env.example`):
 ├── toolchain/                    # ECO_TOOLCHAIN
 │   ├── eco-package/              # ECO_PACKAGE  (native binary + bundle)
 │   ├── eco-wizard/               # ECO_WIZARD
+│   ├── rg/                       # ECO_RG       (ripgrep, grep tool engine)
 │   ├── eco-idl/                  # ECO_IDL      (future)
 │   └── eco-harness/              # ECO_HARNESS — this app's home:
 │       ├── venv/                 #   Python 3.11 venv (uv-managed)
 │       ├── bin/                  #   fallback binary dir + Windows shims
 │       ├── data/                 #   marketplace_index.sqlite + marketplace_cache/
-│       ├── .env                  #   OPENAI_API_KEY, ECO_API_TOKEN, … (chmod 600)
+│       ├── .env                  #   OPENROUTER_API_KEY, ECO_API_TOKEN, … (chmod 600)
 │       ├── workspace.yaml        #   UI settings overrides
 │       ├── output/               #   generated projects + session registry
 │       └── traces/               #   per-session LLM traces
@@ -144,19 +162,22 @@ Installed layout (Eco platform standard, see `env.example`):
 └── workspace/                    # ECO_PROJECTS_DIR — your projects
 ```
 
-eco-package / eco-wizard are downloaded ONLY when not already present: the
-installer checks `ECO_PACKAGE` (legacy `ECO_CLI`) / `ECO_WIZARD` env vars and the
-standard locations (the pre-rename `eco-cli` spellings count as present too)
-first, keeps user-installed copies as-is (version-checked — outdated ones get
-a replacement recommendation instead of an overwrite; `PATH` finds are never
-probed/executed), and installs fresh downloads into
-`$ECO_TOOLCHAIN/<tool>`, falling back to the app-home `bin/` folder when
-those directories cannot be created. Harness-managed copies (carrying the
-`.<tool>.version` marker) are refreshed in place by `eco-harness-update`.
-When `ECO_PACKAGE` or `ECO_WIZARD` is supplied in the installer environment, the
-installer intentionally persists that value into the app-home `.env`; this
-keeps the explicitly selected user-owned binary winning on later launches
-and avoids silently switching versions.
+eco-package / eco-wizard / ripgrep (`rg`) are downloaded ONLY when not
+already present: the installer checks `ECO_PACKAGE` (legacy `ECO_CLI`) /
+`ECO_WIZARD` / `ECO_RG` env vars and the standard locations (the pre-rename
+`eco-cli` spellings count as present too) first, keeps user-installed copies
+as-is (version-checked — outdated ones get a replacement recommendation
+instead of an overwrite; `PATH` finds are never probed/executed), and installs
+fresh downloads into `$ECO_TOOLCHAIN/<tool>`, falling back to the app-home
+`bin/` folder when those directories cannot be created. Harness-managed copies
+(carrying the `.<tool>.version` marker) are refreshed in place by
+`eco-harness-update`. `rg` is the default engine behind the `grep` tool (native
+Windows has no POSIX grep); GNU `grep -rnE` and a built-in Python scanner are
+automatic fallbacks, and `ECO_GREP_ENGINE=rg|grep|python` can pin one engine.
+When `ECO_PACKAGE`, `ECO_WIZARD`, or `ECO_RG` is supplied in the installer
+environment, the installer intentionally persists that value into the app-home
+`.env`; this keeps the explicitly selected user-owned binary winning on later
+launches and avoids silently switching versions.
 
 Uninstall: remove the app home (`~/ecoos/toolchain/eco-harness`, Windows:
 `%USERPROFILE%\ecoos\toolchain\eco-harness`; pre-standard installs:
@@ -229,7 +250,17 @@ sh install.sh --docker --target linux/arm64
 docker compose -f ~/ecoos/toolchain/eco-harness/docker-compose.yml exec eco-harness python -m eco_harness update
 # health:
 docker compose -f ~/ecoos/toolchain/eco-harness/docker-compose.yml exec eco-harness python -m eco_harness doctor
+# headless CLI inside the running container (default endpoint :8000):
+docker compose -f ~/ecoos/toolchain/eco-harness/docker-compose.yml exec eco-harness \
+  python -m eco_harness pipeline --help
 ```
+
+The customer image exposes the same CLI inside the `eco-harness` container:
+use `docker compose -f ~/ecoos/toolchain/eco-harness/docker-compose.yml exec
+eco-harness python -m eco_harness <command>` (the wheel's `eco-harness`
+console script is equivalent). Its in-container default endpoint is
+`ws://127.0.0.1:8000/ws/chat`; pass `--url` or set `ECO_HARNESS_WS` to
+override it.
 
 ### Key paths / env vars in installed mode
 
@@ -238,11 +269,13 @@ docker compose -f ~/ecoos/toolchain/eco-harness/docker-compose.yml exec eco-harn
 | Ecosystem root (`ECO_HOME`) | `~/ecoos` (`toolchain/`, `framework/`, `workspace/`) |
 | App home (`ECO_HARNESS`) | `$ECO_HOME/toolchain/eco-harness` (`venv/`, `bin/`, `data/`, `.env`, `output/`, `traces/`) |
 | User project (`ECO_PROJECT_DIR`) | picked in the UI folder browser (or pre-set with `--project-dir`); defaults to `ECO_PROJECTS_DIR` (`$ECO_HOME/workspace`) when it exists |
-| Binary lookup order | explicit → `ECO_PACKAGE` (primary) / `ECO_CLI` (legacy alias) / `ECO_WIZARD` env → `$ECO_TOOLCHAIN/<name>` → app-home `bin/` (`.exe` probed on Windows) → `PATH` |
+| Binary lookup order | explicit → `ECO_PACKAGE` (primary) / `ECO_CLI` (legacy alias) / `ECO_WIZARD` / `ECO_RG` env → `$ECO_TOOLCHAIN/<name>` → app-home `bin/` (`.exe` probed on Windows) → `PATH` |
 | Shared project toolchains | `ECO_TOOLCHAIN_CACHE` (Compose: `/data/eco-toolchains`, persistent named volume) |
 | Prebuilt index | `$ECO_HARNESS/data/marketplace_index.sqlite` (refreshed by `eco-harness-update`) |
 | Update checks | `CHECK_UPDATES=true` (automatic; startup + new session, 6 h cooldown); cached in `$ECO_HARNESS/update-state.json` |
 | Config file | `$ECO_HARNESS/.env` (or `$ECO_HARNESS/workspace.yaml` for UI settings) |
+| Headless CLI entrypoint | same `eco-harness` shim (POSIX `~/.local/bin/eco-harness`, Windows `%ECO_HARNESS%\bin\eco-harness.cmd`), the venv console script (`$ECO_HARNESS/venv/bin/eco-harness` / `venv\Scripts\eco-harness.exe`), or `python -m eco_harness`; packaged in the wheel, always enabled (no `ECO_HARNESS_CLI_ENABLED` flag) |
+| CLI server endpoint | `--url` or `ECO_HARNESS_WS` (alias `HARNESS_WS_URL`), default `ws://127.0.0.1:8000/ws/chat`; `--http-url` / `ECO_HARNESS_HTTP_URL` overrides HTTP discovery |
 
 For the packaging internals (wheel contents, manifest contract, hosted
 artifacts, CI pipeline) and the go-live checklist (§18.9) see
@@ -279,11 +312,60 @@ Each role (architect, coder, tester, reviewer) is a card with three selects:
   ad-hoc `provider/model-id` string (no registry entry needed)
 - **reasoning** — the levels the **selected model** actually accepts, fetched
   from the provider's catalogue: `minimal` (thinking off) plus the model's own
-  efforts, e.g. `high, max` for DeepSeek V4.1 — not one fixed ladder shared by
+  efforts, e.g. `low, high, max` for DeepSeek V4.1 — not one fixed ladder shared by
   every model. Overrides the profile default. A level the model does not offer
   stays visible with its translation spelled out (`xhigh → max`) so an existing
   `workspace.yaml` value never silently changes meaning. See
   [Reasoning effort resolution](#reasoning-effort-resolution).
+
+Each role card also has an opt-in **Dynamic reasoning** checkbox. When enabled,
+the configured effort is used for first-pass analysis/authoring, while report,
+repair, and mechanical verification turns use the model's cheapest supported
+tier. It is off by default; measure the A/B before making it a default. A
+pinned `reasoning_efforts` declaration still bounds what is available, so pin
+`low, high, max` (not `high, max`) when the model supports all three.
+
+### Judge — semantic gate adjudicator
+
+The Roles tab also has a **Judge** card. It is not a fifth agent role: it
+configures the harness-wide `JUDGE_GATE` adjudicator for ambiguous *soft*
+findings. Hard structural/code rules are never waivable.
+
+- **Off** — deterministic gates only; no judge calls.
+- **Shadow** — eligible findings are sent to the judge and logged, but the gate
+  outcome never changes. This is the measurement mode.
+- **On** — an eligible finding may be downgraded only when the verdict clears
+  the confidence threshold and its rule is in the explicit allow-list. On with
+  an empty allow-list evaluates like Shadow and waives nothing.
+
+The rule picker lists exactly the rules `config/gate_rules.yaml` marks
+judge-waivable (adjudicable with `waiver: judge`). **Use registry defaults**
+fills in the rules marked `enabled_by_default`. Switching to On does not
+silently widen waivers: it stays fail-closed until an explicit allow-list is
+selected. The Judge's model source defaults to a copy of the Coder profile;
+choose **Custom model…** to pin an independent model/provider/reasoning.
+
+**`.env` or `workspace.yaml`?** Both work. `env.example` documents the
+`JUDGE_GATE_*` variables because environment configuration remains supported
+(and is the natural choice for headless/container deployments and managed
+`.env` files), while `config/harness.yaml` holds the packaged defaults. The
+Settings card is an optional editor for the same values in
+`.eco-harness/workspace.yaml`. Resolution is **per key**, highest first:
+
+```text
+workspace.yaml judge_gate key saved from the UI
+> JUDGE_GATE_* environment variable (.env)
+> config/harness.yaml judge_gate
+> built-in default
+```
+
+Only the keys you actually change in the Judge card are written to
+`workspace.yaml`, so untouched fields keep following `.env`. If both define the
+same key, the UI-saved workspace value wins — including an empty `rules` list
+saved by **Clear ids**, which suppresses env-listed rules. Remove that key from
+`.eco-harness/workspace.yaml` (or send `null` through `PUT /config/workspace`)
+to restore environment precedence. Keep API keys and other secrets in `.env`
+or a secret manager, never in YAML.
 
 ### Models — the model registry
 
@@ -301,12 +383,14 @@ which roles use it. From here you can add, edit, or remove profiles:
   `LLM_MODEL` env value.
 - The reasoning selector under each profile offers the levels that model
   accepts (fetched, see [Reasoning effort resolution](#reasoning-effort-resolution)).
-  For an endpoint whose catalogue publishes none — `api.deepseek.com` — fill in
-  the profile's **Supported efforts** field (or `reasoning_efforts` in
-  `.eco-harness/workspace.yaml`): `high, max`. A new profile is seeded with a
-  supported level once the catalogue/declaration answers; a supported level
-  you pick is kept until you change it (or change the profile's model). Tick
-  **Model requires reasoning** when the endpoint rejects reasoning-off.
+  DeepSeek's `/models` publishes `effort.supported_levels`, which the harness
+  reads. If an endpoint publishes no readable vocabulary (for example a local
+  alias), fill in the profile's **Supported efforts** field (or
+  `reasoning_efforts` in `.eco-harness/workspace.yaml`): `low, high, max`.
+  A new profile is seeded with a supported level once the catalogue/declaration
+  answers; a supported level you pick is kept until you change it (or change
+  the profile's model). Tick **Model requires reasoning** when the endpoint
+  rejects reasoning-off.
 
 ### Access — LLM permissions
 
@@ -323,8 +407,8 @@ code defaults < workspace defaults < repo roles.yaml per-role baseline < workspa
 
   | Group | Gates |
   | --- | --- |
-  | File read | `grep` `glob` `read` (line ranges) `bytes_seek` `read_file` `list_dir` `read_component_profile` |
-  | File write | `write_file` `patch_file` `edit_file` |
+  | File read | `grep` `glob` `read` (line ranges) `bytes_seek` `read_file` `list_dir` `read_component_profile` `probe_component` |
+  | File write | `write_file` `patch_file` `edit_file` `record_probe` |
   | Build | `run_build` (make) |
   | Run binaries | `run_artifact` |
   | RAG search | `search_marketplace` |
@@ -392,6 +476,141 @@ outcome, retry pressure, and cache signals. Per-run and per-session rollups are
 written to `<project_dir>/.eco-harness/runs/ses-<8hex>/` as `metrics.json` and
 `metrics-run-<start>-<last>.json`; they contain aggregates only, never prompts,
 transcripts, or tool output.
+
+## Headless CLI
+
+`eco-harness pipeline` is the headless contract for agents and CI (the full
+design is in
+[ECO_HARNESS_CLI_PRD.md](https://github.com/peerf-eco/Eco.AI/blob/main/docs/ECO_HARNESS_CLI_PRD.md)).
+The canonical third-party agent skill is
+[eco-harness-cli/SKILL.md](https://github.com/peerf-eco/Eco.AI/blob/main/docs/eco-harness-cli/SKILL.md);
+run/lifecycle recipes are also in
+[CLI_PHASE1.md](https://github.com/peerf-eco/Eco.AI/blob/main/docs/harness_contributor/CLI_PHASE1.md)
+and
+[CLI_PHASE2.md](https://github.com/peerf-eco/Eco.AI/blob/main/docs/harness_contributor/CLI_PHASE2.md).
+
+`pipeline run` without `--session` is the session-start command: there is no
+`pipeline new` or `pipeline create` subcommand. Each invocation generates a
+fresh `thread_id`/`session_id` and starts a new server-side session. Multiple
+`pipeline run` processes can run concurrently; `--project-dir` is always
+required, so for concurrent sessions use a unique `--project-dir` per session
+or add `--worktree` to isolate its Git working tree.
+`--session ses-XXXXXXXX` attaches to an existing session instead of starting a
+new one: with `--prompt`/`--prompt-file` it sends a new request on that thread;
+without a prompt it sends `pipeline_resume` and resumes the checkpoint. Use
+`session list` / `session show` (or `pipeline status`) to discover sessions.
+`--dry-run` shows the proposed new `thread_id`/`session_id` and resolved payload
+without opening a WebSocket or registering a session; the real summary returns
+the actual server-side IDs.
+
+`--dry-run --json` also reports the effective server plan-gate policy
+(`server_plan_gate`, `server_plan_gate_source`, `server_plan_gate_status`,
+`effective_plan_approval`, and the structured `plan_gate` object). The CLI
+probes `GET /health` then `GET /config` with a short HTTP timeout (honoring
+`ECO_HARNESS_HTTP_URL` / `HARNESS_HTTP_URL` or the WebSocket host); when the
+server is offline or omits the policy, these fields are explicitly `"unknown"`
+and dry-run still exits 0. A server `HARNESS_PLAN_GATE=auto_approve` policy
+takes precedence over the client's `--auto-approve plan` and yields
+`server_auto_approved`; when the server gate is HITL, client approval yields
+`client_auto_approved`; with neither, the run parks (`parked`, exit 2).
+One-shot modes (`plan`/`code`/`test`/`review`) have no plan gate and report
+`effective_plan_approval: "not_applicable"`. Run summaries and `status` include
+`plan_gate_result` (`server_auto_approved` | `client_auto_approved` |
+`client_rejected` | `parked`), `plan_approval_source` (`server` | `client` |
+`none`), and the historical `plan_approval` value.
+
+`--mode` semantics:
+
+- `auto` — full pipeline: Architect -> plan gate -> Coder <-> Tester.
+- `plan` — Architect only: research + PRD/closed plan; no coder handoff and no
+  automatic pipeline (single-role one-shot).
+- `code` — Coder only: direct implementation; no architect pass and no
+  automatic test pipeline (single-role one-shot).
+- `test` — Tester only: read-only inspection and runtime testing (single-role
+  one-shot).
+- `review` — Reviewer only: read-only ACOM style/correctness review
+  (single-role one-shot).
+
+`plan`/`code`/`test`/`review` are single-role one-shot modes on a server
+session with no automatic Architect -> plan gate -> Coder <-> Tester pipeline;
+a resumed session may still run reviewers configured in its checkpoint.
+`migrate` exists in the UI and websocket API but is not accepted by
+`pipeline run --mode`. For a local,
+in-process one-shot with no server session, registry, checkpoint or events, use
+`eco-harness run "..." --mode plan|code|test|review` (or the slash forms
+`eco-harness /plan "..."`, `/code`, `/test`, `/review`). The local one-shot does
+not create a server session and has no checkpoint or event stream.
+
+**Endpoint configuration.** The production default is
+`ws://127.0.0.1:8000/ws/chat`, matching `serve`'s default port and the
+customer Docker image. Override it with `--url`, `ECO_HARNESS_WS`, or the
+legacy alias `HARNESS_WS_URL`. The dev Compose stack listens on `:8100`
+instead: pass `--url ws://127.0.0.1:8100/ws/chat` or export
+`ECO_HARNESS_WS=ws://127.0.0.1:8100/ws/chat` for source-checkout/dev runs.
+The native shim defaults `ECO_HARNESS_WS` to `ws://127.0.0.1:8000/ws/chat`
+only when neither `ECO_HARNESS_WS` nor `HARNESS_WS_URL` is set; the customer
+image sets `HARNESS_WS_URL` so both aliases can override it at runtime. An
+explicit `ECO_HARNESS_WS` / `HARNESS_WS_URL` or `--url` always wins.
+
+The headless CLI is always enabled; there is no `ECO_HARNESS_CLI_ENABLED`
+flag.
+
+```bash
+# Run the full pipeline and stream events (add --auto-approve plan for HITL-free)
+eco-harness pipeline run --prompt-file PRD.md --project-dir ~/work/MyProject \
+  --output jsonl --events-file run.jsonl --summary-file run.summary.json
+
+# Inspect / control a parked session without a live websocket
+eco-harness pipeline status ses-0da4bb4e --json
+eco-harness pipeline approve ses-0da4bb4e --json
+eco-harness pipeline reject ses-0da4bb4e --reason "add a retry policy" --json
+eco-harness pipeline resume ses-0da4bb4e --json
+eco-harness pipeline watch ses-0da4bb4e --jsonl
+eco-harness pipeline cancel ses-0da4bb4e --json
+
+# Single-role one-shot on a server session (no automatic pipeline)
+eco-harness pipeline run --mode plan --prompt-file PRD.md \
+  --project-dir ~/work/MyProject --json
+
+# Attach a new request to an existing session (omit the prompt to resume)
+eco-harness pipeline run --session ses-0da4bb4e --prompt "continue" \
+  --project-dir ~/work/MyProject --json
+
+# Discovery and run packages
+eco-harness session list
+eco-harness session show ses-0da4bb4e --json
+eco-harness artifacts collect ses-0da4bb4e \
+  --out ./artifacts --include-project \
+  --events-file run.jsonl --summary-file run.summary.json
+
+# Repeatable ACOM framework probe (no pipeline session)
+eco-harness probe acom --project-dir /tmp/probe --json
+
+# Same CLI inside the customer Docker container:
+docker compose -f ~/ecoos/toolchain/eco-harness/docker-compose.yml \
+  exec eco-harness python -m eco_harness pipeline status ses-0da4bb4e --json
+```
+
+`pipeline status` / `session show` merge `project_dir`, metrics, artifact and
+report paths plus summary-derived fields from the registry, checkpoint, HTTP
+pipeline-state and the session run directory when one source omits them; use
+`--summary-file` or `--project-dir` only as optional resolver hints (or
+`--project-dir` to filter `session list`). `artifacts collect` resolves the
+project path from that normalized state and `--summary-file`, so a completed
+session normally needs no `--project-dir`; if no source carries it, the error
+lists the checked sources and points to `--project-dir`.
+
+Exit codes are part of the contract: `0` success, `2` approval/escalation
+required (or paused after a socket drop), `3` build/test failure, `4`
+timeout/cancelled, `5` config/connection/path error, `6` artifact-collection
+error. A `--no-wait` disconnect pauses the session: `status` or
+`watch --no-follow` returns 2 with no gate, `pipeline resume` continues it, and
+a streaming `watch` keeps polling until its timeout (exit 4). `--json` prints
+exactly one object; `--jsonl` ends with a `pipeline_done` event carrying the
+same summary. Event and summary JSON Schemas are frozen at `schema_version: 1`
+in `eco_harness/interfaces/schema/`. The summary's structured metrics
+(calls/turns/cache/gate waits) are read from the same `metrics.json` files as
+the UI.
 
 ## Language and platform selection
 
@@ -560,10 +779,22 @@ role(s) run and whether the automatic plan→implement→verify pipeline is enga
 
 In `auto` / `migrate` the architect emits `plan_review_required` and the server
 waits for your `plan_decision` before the coder runs (`eco_harness/backend/server.py`).
-`plan` / `code` / `test` / `review` load exactly one role with its profile and
-never auto-trigger the cross-role pipeline, so you can switch roles freely from
-the mode menu. Each mode selects its own system prompt and capability set from
+`plan` / `code` / `test` / `review` load a single primary role with its profile
+and no automatic Architect -> plan gate -> Coder <-> Tester pipeline (configured
+phase reviewers may still run), so you can switch roles freely from the mode
+menu. Each mode selects its own system prompt and capability set from
 `config/modes.yaml`.
+
+The headless CLI (`eco-harness pipeline run --mode`) accepts `auto`, `plan`,
+`code`, `test`, `review` and maps them to the same role sets:
+`auto` = Architect -> plan gate -> Coder <-> Tester; `plan` = Architect;
+`code` = Coder; `test` = Tester; `review` = Reviewer. The single-role modes are
+server-backed one-shots with no automatic Architect -> plan gate -> Coder <->
+Tester pipeline; resumed sessions may still run checkpoint reviewers. `migrate`
+is UI/websocket-only and is not accepted by `pipeline run --mode`. For a local,
+in-process one-shot with no server session, registry, checkpoint or events, use
+`eco-harness run "..." --mode plan|code|test|review` (or `/plan`, `/code`,
+`/test`, `/review`). See [Headless CLI](#headless-cli).
 
 ## Attaching files & @-mention
 
@@ -594,12 +825,29 @@ send, so the planner *and* the coder both see them.
 
 ## Worktree isolation
 
-Enable **Worktree** beside the chat input, or pass `--worktree` to a CLI
-one-shot. The harness creates a **detached Git worktree** at the selected
+Enable **Worktree** beside the chat input, or pass `--worktree` to
+`eco-harness pipeline run` (or the local `eco-harness run` one-shot). The
+harness creates a **detached Git worktree** at the selected
 project's repository `HEAD` and uses the corresponding project subdirectory as
 `project_dir` for every agent read, write, build, and test in that session.
-The primary checkout is never used as the write target, and worktree changes
-are **not merged back automatically**.
+The primary checkout is never used as the write target. A successful run's
+project artifacts **are** copied back by the collection policy below, but Git
+commits, branch history, and ignored/untracked merge semantics are not merged
+automatically.
+
+When Worktree mode is enabled for a new session, the picker beside the toggle
+also lists **existing worktrees** registered with the selected project's
+repository (`git worktree list` plus the configured root). Each option shows
+its name, checkout path, source repo and the session/commit it came from.
+Choosing one reuses that checkout for the new session while the session stays
+grouped under its base project card; **Create new worktree** remains the
+default and behaves exactly as before. A reused checkout keeps its current
+files, which may include local changes rather than a clean `HEAD` tree; an
+empty ignored/untracked project target is snapshot-copied and marked
+**snapshot** in the reference strip. The websocket field is `worktree_path`;
+the backend validates the selection against the repository and the allowed
+worktree roots before using it, and reports a preparation failure instead of
+running against an empty directory.
 
 ### What gets copied into the worktree
 
@@ -659,19 +907,77 @@ visible until **New session**.
 - Worktrees persist until you remove them. Starting a new session with
   Worktree enabled creates a new worktree; an existing destination name is
   rejected rather than reused.
-- The CLI uses the same creation routine but, for one-shot runs, points
-  `project_dir` at the worktree root instead of a selected project subpath.
-- A custom name is available through `--worktree-name` on the CLI and through
-  `worktree_name` on the websocket request.
+- The local `eco-harness run` one-shot uses the same creation routine and
+  points `project_dir` at the worktree root instead of a selected project
+  subpath. `eco-harness pipeline run --worktree` asks the server to create one
+  and reports the actual `worktree_path` in the final summary; `--project-dir`
+  is always required, so for concurrent sessions use a unique `--project-dir`
+  per session, or add `--worktree` to isolate its Git working tree.
+- A custom name is available through `--worktree-name` on the local one-shot
+  CLI and through `worktree_name` on the websocket request.
+
+### Artifact collection back to the base project
+
+Worktree execution is isolated, but a **successful** session publishes its
+results to the base project the user selected (issue #95). This is what makes
+the registered project folder — not just the temporary worktree — contain the
+build the agent produced. Collection is automatic when a run ends in
+`success` or `completed_with_gaps`; `failed` and `aborted` runs are not copied.
+
+The policy is intentionally a **merge**, not a checkout or a directory
+replacement:
+
+| Rule | Behaviour |
+|---|---|
+| Copy vs merge | The worktree project tree is overlaid onto the base project. Directories are created as needed; files that exist only in the base project are never deleted. |
+| Overlapping paths | The run wins: a relative path present in the worktree overwrites the base file. This makes repeated runs deterministic — the most recent completed run is authoritative for the files it produced. If you edited the same file in the base checkout while the run was active, reconcile that file manually. |
+| Git metadata | `.git` is skipped at every depth. A worktree's `.git` is a pointer file into the primary checkout; copying it would corrupt the base repository. |
+| Repo-root projects | When the selected project is the repository root, the worktree root maps onto the primary checkout with the same overlay rules. Skipping `.git` keeps the base repository metadata intact. |
+| Repeated runs | Collection is idempotent. A later successful run updates the same paths; session-scoped `plan_ses-<id>.md` and `docs/specs/*_ses-<id>.md` files keep earlier runs' plan/spec artifacts distinct. |
+
+The copied set includes the project tree, the session's
+`.eco-harness/runs/ses-<id>/` metrics rollup (and its
+`metrics-run-*.json` segments), the plan (`plan_ses-<id>.md`, or legacy
+`plan.md`) and every `docs/specs/*_ses-<id>.md` specification. The collection
+result is recorded on the session as `artifact_collection` with
+`artifacts_collected`, `artifacts_collected_at` and `artifacts_collected_to`
+and is returned by the session metadata/export APIs. Completed worktree
+sessions recorded before this policy existed are reconciled on the next
+registry load. A legacy collection, or a filesystem-error retry on a
+successful session, can also be re-run with
+`POST /api/sessions/{session_id}/collect` (alias: `/collect-artifacts`).
+That endpoint rejects `failed`/`aborted` sessions with HTTP 400 rather than
+publishing partial work.
+
+### Runner session id mapping
+
+A runner/orchestrator may identify its run with a different id than the
+harness `thread_id` (for example runner `31aca0d1` for harness session
+`5efb41d7`). Supply it on the websocket connection or first request using any
+of:
+
+- query string: `?thread_id=<thread>&runner_session_id=31aca0d1`
+- request field: `{"runner_session_id": "31aca0d1", ...}` on `user_request`
+- header: `X-Runner-Session-Id: 31aca0d1`
+- environment: `ECO_RUNNER_SESSION_ID=31aca0d1`
+
+The id is stored on the session as `runner_session_id` (and the full
+`runner_session_ids` list), as a `runner_sessions` entry in the registry that
+maps runner id → harness session/thread id, and in the session export
+(`runner_session_id` on every JSONL row). This lets a runner locate the
+harness record without treating its own id as a harness thread id.
 
 ```cmd
 python -m eco_harness run "Review this component" --mode review --worktree
 python -m eco_harness /plan "Design a checksum component" --worktree
 ```
 
-The CLI runs a single role one-shot (`plan|code|test|review`); the full
-`auto`/`migrate` pipeline needs the human plan-approval gate and lives in the
-UI / websocket API.
+The local `eco-harness run` CLI runs a single role one-shot
+(`plan|code|test|review`) in-process with no server session, registry,
+checkpoint or event stream. The server-backed full `auto` pipeline and the
+single-role `eco-harness pipeline run --mode ...` sessions live in the CLI /
+websocket API; `migrate` is UI/websocket-only and is not accepted by
+`pipeline run --mode`.
 
 ### Installed-mode and production notes
 
@@ -690,6 +996,21 @@ UI / websocket API.
   `ECO_HOME`, so worktrees survive container recreation and updates. If you
   override it to a path outside that mount, add a matching host volume and a
   Git `safe.directory` entry for both the project and worktree roots.
+- **Container identity (both Compose files):** the API container runs as the
+  numeric host uid/gid (`ECO_HOST_UID`/`ECO_HOST_GID`), so worktree metadata
+  written through bind mounts stays owned by the host user. `install.sh`
+  derives those ids from `$SUDO_UID`/`$SUDO_GID` (when run under sudo) or from
+  the owner of `$ECO_HOME`, and refuses uid 0; `install.ps1` writes
+  `1000:1000` because Docker Desktop virtualises Windows file ownership.
+  `/home/user` must be world-traversable for those uids to reach the
+  `ECO_HOME` bind mount at `/home/user/ecoos`. `useradd` creates it `0700` on
+  Debian, so the fix is applied at the source in `docker-image-factory`'s
+  `Dockerfile.base` (`chmod 755 /home/user`), and each derived Dockerfile
+  repeats it as defence in depth. This requires a coordinated release of the
+  **base → toolchain → customer** images: a new compose against an older
+  published customer image (which still hardcodes the uid-1000 drop) remains
+  broken on non-1000 hosts. Re-running the installer pulls the new image via
+  `docker compose pull`.
 - **Docker worktree visibility:** worktree metadata records the *container*
   path. On the host, `git worktree list` may show those entries as
   **prunable**. The files are still on disk under the host worktree directory.
@@ -712,7 +1033,9 @@ UI / websocket API.
 | Host `git worktree list` reports a container-created worktree as prunable | Metadata contains the container path, not the host path. | Inspect the files under the host worktree root; do not prune. Use the identical-path mount recipe above if you need host-valid metadata. |
 | Worktree directory exists after a failed run | A previous attempt created the destination before failing. | The current code removes partial worktrees on seeding failure. For old leftovers, remove them with `git worktree remove --force <path>` from the base repository, or delete the directory and run `git worktree prune` in that repository. |
 | Two sessions on the same project need isolation | Each session gets a separate worktree. | Enable Worktree for each new session; names include the session id and commit prefix. Do not reuse a worktree directory name. |
-| Worktree root is not writable in Docker | Container runs as root or a different uid than the host owner. | Pre-create the host worktree root as your user and/or run the container with your uid/gid; fix ownership before retrying. |
+| Worktree root is not writable in Docker (`.git/worktrees/<name>: Permission denied`) | Container writes Git metadata with a uid different from the host repo owner — old dev images ran as root; customer images bake uid 1000, which mismatches hosts with another uid. | Both shipped Compose files now run as the host uid (`ECO_HOST_UID`/`ECO_HOST_GID`, written by the installers). Set the numeric ids in `.env` from `id -u`/`id -g`, then fix pre-existing root-owned dirs with `sudo chown -R $(id -u):$(id -g) .git/worktrees output traces <worktree-host-dir>` and retry. On Windows keep `1000:1000`. |
+| Cannot create `output/` folders; adding a project fails with “Failed to fetch”; registry log says `.harness-registry.json is not writable` | Same uid mismatch: the old root-run api created `output/` and `traces/` as `root:root`, but the api now runs as `ECO_HOST_UID`. The registry save raises an unhandled 500, whose response bypasses CORS and reaches the browser as “Failed to fetch”. | Run `docker compose up -d` (the `volume-init` service checks and repairs every bind mount on each start), or `sudo chown -R $(id -u):$(id -g) output traces`. Then add the project through the **Output root** chip, not the Home chip; in the dev stack only `output/` (and the other explicit mounts) is host-backed. |
+| A session completes but `traces/ses-<id>/` is missing and `metrics.json` reports `calls=0`, `trace_available=false`, or `observability_status=degraded` | The trace root is not writable by the API uid, so `write_call_trace()` cannot persist calls. The run itself continues by design. | Check `GET /health` for `observability_status` and the trace-root error, then run `docker compose up -d` to repair ownership (or fix `HARNESS_TRACES_DIR`). The lost calls are counted in `unobserved_calls`/`trace_write_failures`; a compact metadata-only journal is written next to the trace root as `ses-<id>-usage.jsonl` (or to `HARNESS_TRACE_FALLBACK_PATH`/temp when that path is unwritable). |
 
 For a dev stack started from a linked worktree, the common-directory mount is:
 
@@ -731,6 +1054,15 @@ docker compose -f docker-compose.yml \
 > selected through the workspace alias, Worktree mode may correctly refuse it
 > as “not in a Git repository” instead of creating a worktree for an unrelated
 > base.
+>
+> **Do not create project folders directly under `/home/user/ecoos` in the dev
+> stack.** That path is the image's `ECO_HOME`; only its `workspace/`,
+> `framework/{devkit,runtime}/` and toolchain-binary subpaths are host bind
+> mounts. A folder created beside them (for example `/home/user/ecoos/1122_Project`)
+> lives in the container's writable layer and disappears when the container is
+> recreated. Create projects under the host `output/` tree and pick them with
+> the **Output root** chip, or under `/home/user/ecoos/workspace` (the same host
+> directory).
 
 ## Workspace and per-agent limits
 
@@ -797,9 +1129,14 @@ handoffs. A positive `AGENT_MAX_ITERATIONS` replaces ALL role budgets on
 CLI and websocket paths. The shipped environment leaves it empty so
 `config/roles.yaml` supplies architect=40, coder=60, reviewer=30, tester=20.
 An explicit shell/container override still wins; restart/recreate the service
-after changing its environment. Each `EcoAgent.run` has a fresh iteration
-counter, including a resumed run, with one grace turn to consume final results.
-File-tool results are also
+after changing its environment. A **user-initiated** retry/checkpoint resume
+starts a fresh `EcoAgent.run` iteration and wall budget. An **automatic**
+orchestrator re-entry (review round, fix verification, escalation back to the
+same role) carries the role's already-spent turns and wall time instead, so
+`max_iters` / `max_wall_s` are cumulative for that logical role session and a
+review loop cannot renew them by re-entering. That logical session gets at most
+one iteration-budget grace turn and one wall-grace turn in total. File-tool
+results are also
 size-capped (`read` line ranges with a 32 KB whole-file short-circuit and a
 200 KB cap / 2 KB per line, `bytes_seek` 32 KB default / 200 KB max,
 `read_file` 256 KB, `grep` 100 matches, `glob` 500 entries) so a single call
@@ -866,7 +1203,7 @@ otherwise invisible:
 ### Reasoning effort resolution
 
 The reasoning selector is **per model**, not one hard-coded ladder: DeepSeek
-V4.1 speaks `high` and `max`, hy3 tops out at `high`, and the OpenRouter
+V4.1 speaks `low`, `high`, and `max`, hy3 tops out at `high`, and the OpenRouter
 gateway accepts `minimal … max`. The same list drives the settings panel and
 the value written into the request body — `pi_ai/reasoning_levels.py` resolves
 it, `pi_ai/providers/simple_options.py` clamps onto it — so the two can no
@@ -876,8 +1213,8 @@ Resolution order — **first match wins**:
 
 | # | Source | Notes |
 | --- | --- | --- |
-| 1 | `reasoning_efforts` on the model profile (Models tab / `workspace.yaml`) | Operator declaration, e.g. `reasoning_efforts: [high, max]`. The right answer for an endpoint whose catalogue publishes no `reasoning` block (`api.deepseek.com`) or for a local alias no catalogue knows. |
-| 2 | **Live provider query** | `GET <provider>/models`, `reasoning.supported_efforts` per id (OpenRouter publishes it; the docs say "use this when building client UIs"). Cached on disk at `$ECO_HARNESS/data/model_reasoning_levels.json` with a TTL (`HARNESS_REASONING_LEVELS_CACHE_TTL`, default 24 h); the stale cache is still used when the network is down. |
+| 1 | `reasoning_efforts` on the model profile (Models tab / `workspace.yaml`) | Operator declaration, e.g. `reasoning_efforts: [low, high, max]`. Use it for an endpoint that publishes no vocabulary the harness can read (for example a local alias) or to override the catalogue. A pin outranks the live catalogue and the registry; pinning only `high, max` keeps `low` unavailable. |
+| 2 | **Live provider query** | `GET <provider>/models`: OpenRouter's `reasoning.supported_efforts`, OpenCode Go's `capabilities.reasoning.effort`, or api.deepseek.com's top-level `effort.supported_levels`. Cached on disk at `$ECO_HARNESS/data/model_reasoning_levels.json` with a TTL (`HARNESS_REASONING_LEVELS_CACHE_TTL`, default 24 h); the stale cache is still used when the network is down. |
 | 3 | Local registry (`pi_ai/models.py`) | The value the entry was verified with — the offline answer, and what an agent's request path reads (it never blocks on a fetch). |
 | 4 | Dialect default | OpenRouter-style endpoints: `low, medium, high, xhigh, max` (the gateway maps what the model lacks). Plain OpenAI-compatible endpoints: `low, medium, high` until they say otherwise. |
 
@@ -890,7 +1227,7 @@ one. The model factory logs the resolved vocabulary, and the role prompt's
 `reasoning=max` for a configured `xhigh`):
 
 ```
-[INFO] Reasoning efforts: high, max (source: declared, workspace profile (deepseek-flash))
+[INFO] Reasoning efforts: low, high, max (source: registry, registry[deepseek/deepseek-v4.1-flash])
 ```
 
 If the provider says the model **mandates** reasoning (`reasoning.mandatory`),
@@ -921,20 +1258,28 @@ the edited model while the profile's declaration is still applied client-side.
    - Linux/macOS: add `~/.local/bin` to `PATH` if the installer reported it
      missing.
    - Windows: the shim is in your user PATH; open a new PowerShell/cmd window.
-   - For a full health report, run the installed venv's Python:
-     `"$HOME/ecoos/toolchain/eco-harness/venv/bin/python" -m eco_harness doctor`
-     (Windows: `%USERPROFILE%\ecoos\toolchain\eco-harness\venv\Scripts\python.exe -m eco_harness doctor`).
+   - For a full health report, run `eco-harness doctor` (or the installed
+     venv's Python:
+     `"$HOME/ecoos/toolchain/eco-harness/venv/bin/python" -m eco_harness doctor`;
+     Windows: `%USERPROFILE%\ecoos\toolchain\eco-harness\venv\Scripts\python.exe -m eco_harness doctor`).
+   - If `eco-harness pipeline` prints `serve` usage or rejects the subcommand,
+     the PATH shim is from a pre-CLI release; use the venv command instead or
+     refresh the shims with the current installer/update.
 
 2. **The UI starts but model calls fail or setup is incomplete**
    - Open `http://localhost:8000/setup` and add an OpenRouter key, or set
-     `OPENAI_API_KEY` in `$ECO_HARNESS/.env` and restart.
+     `OPENROUTER_API_KEY` in `$ECO_HARNESS/.env` and restart.
    - Updates, RAG search, and local tools still work in degraded mode; model
      calls need a provider key.
 
 3. **Port 8000 is already in use**
-   - The installed shim already runs `serve`, so use `eco-harness --port 8080`
-     (source checkout: `python -m eco_harness serve --port 8080`), then open
-     `http://localhost:8080`.
+   - Bare `eco-harness` and legacy serve flags map to `serve`, so use
+     `eco-harness serve --port 8080` (or legacy `eco-harness --port 8080`
+     through the shim; source checkout: `python -m eco_harness serve --port 8080`),
+     then open `http://localhost:8080`. If you also run the headless CLI
+     against a custom port, pass `--url ws://127.0.0.1:8080/ws/chat` or set
+     `ECO_HARNESS_WS`; the production default is
+     `ws://127.0.0.1:8000/ws/chat`.
 
 4. **No update notification / Install Update is missing**
    - Set `CHECK_UPDATES=true` in `$ECO_HARNESS/.env`, or use the
@@ -950,7 +1295,7 @@ the edited model while the profile's declaration is still applied client-side.
      by default, and `web_search` / `fetch` must be enabled in
      **Settings → Access**.
    - DeepSeek search/fetch needs `DEEPSEEK_API_KEY`; OpenRouter uses the normal
-     `OPENAI_API_KEY` / `OPENROUTER_URL`.
+     `OPENROUTER_API_KEY` / `OPENROUTER_URL`.
 
 6. **Worktree toggle is disabled, or the worktree is empty**
    - The selected project must be inside a Git repository.
@@ -974,6 +1319,13 @@ the edited model while the profile's declaration is still applied client-side.
    - Leave `HARNESS_CONTEXT_WINDOW` unset so the provider-reported window is
      used; if you set it, never claim more than the real model window. See
      [Context window resolution](#context-window-resolution).
+
+10. **Headless CLI connection or artifact errors**
+    - Exit 5 usually means the server is not running or the endpoint is wrong:
+      check `eco-harness` / `http://localhost:8000/health`, then pass `--url`
+      or set `ECO_HARNESS_WS` / `HARNESS_WS_URL` for a custom host/port.
+    - Exit 6 from `artifacts collect` means an output/source path problem; for
+      "no project path", pass `--project-dir` or the final `--summary-file`.
 
 ## For contributors
 
